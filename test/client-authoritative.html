@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>权威服务器多人游戏</title>
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.70.0/dist/phaser.min.js"></script>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            background: #222;
+            color: white;
+            font-family: Arial, sans-serif;
+        }
+        #game-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        #info {
+            margin-bottom: 10px;
+            text-align: center;
+        }
+        #status {
+            margin-top: 10px;
+            padding: 10px;
+            background: #333;
+            border-radius: 5px;
+            max-width: 800px;
+        }
+        #connectionStatus {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            background: rgba(0,0,0,0.7);
+            color: white;
+            padding: 10px;
+            border-radius: 5px;
+            font-size: 12px;
+        }
+    </style>
+</head>
+<body>
+    <div id="game-container">
+        <div id="info">
+            <h1>权威服务器多人游戏</h1>
+            <p>基于mmodemo架构的权威服务器模式</p>
+        </div>
+        <div id="connectionStatus">
+            <div>连接状态: <span id="connection-text">未连接</span></div>
+            <div>玩家ID: <span id="player-id">-</span></div>
+            <div>在线玩家: <span id="player-count">0</span></div>
+        </div>
+        
+        <div id="game"></div>
+        <div id="status">
+            <div>状态: <span id="status-text">正在加载...</span></div>
+            <div>操作: 使用WASD键移动，服务器权威计算位置</div>
+            <div>架构: 客户端预测 + 服务器调和</div>
+        </div>
+    </div>
+
+    <script>
+        // 游戏状态
+        const gameState = {
+            myPlayerId: null,
+            connected: false,
+            players: {},
+            inputs: {
+                up: false,
+                down: false,
+                left: false,
+                right: false
+            }
+        };
+
+        // 客户端预测状态
+        const prediction = {
+            x: 0,
+            y: 0,
+            speed: 160 // 与服务器一致
+        };
+
+        let game;
+        let player; // 本地玩家精灵
+        let otherPlayerSprites = {}; // 其他玩家精灵
+        let ws;
+        let lastInputTime = 0;
+        const inputInterval = 50; // 50ms发送一次输入，与服务器tick一致
+
+        // WebSocket连接
+        function connectWebSocket() {
+            const wsUrl = 'ws://localhost:9000/ws';
+            console.log('连接到:', wsUrl);
+            
+            ws = new WebSocket(wsUrl);
+            
+            ws.onopen = function() {
+                console.log('WebSocket连接已建立');
+                gameState.connected = true;
+                updateUIStatus();
+            };
+            
+            ws.onmessage = function(event) {
+                const message = JSON.parse(event.data);
+                handleWebSocketMessage(message);
+            };
+            
+            ws.onclose = function(event) {
+                console.log('WebSocket连接已关闭:', event.code, event.reason);
+                gameState.connected = false;
+                gameState.myPlayerId = null;
+                updateUIStatus();
+            };
+            
+            ws.onerror = function(error) {
+                console.error('WebSocket错误:', error);
+            };
+        }
+
+        // 处理WebSocket消息
+        function handleWebSocketMessage(message) {
+            switch (message.type) {
+                case 'welcome':
+                    // 服务器立即发送的欢迎消息
+                    gameState.myPlayerId = message.data.id;
+                    prediction.x = message.data.x;
+                    prediction.y = message.data.y;
+                    console.log('收到欢迎消息，玩家ID:', gameState.myPlayerId);
+                    updateUIStatus();
+                    
+                    // 设置本地玩家位置
+                    if (player) {
+                        player.setPosition(prediction.x, prediction.y);
+                    }
+                    break;
+                    
+                case 'snapshot':
+                    // 权威服务器的游戏快照
+                    if (message.data.players) {
+                        gameState.players = message.data.players;
+                        updateUIStatus();
+                        
+                        // 服务器调和：温和地调整本地玩家位置
+                        const myServerState = gameState.players[gameState.myPlayerId];
+                        if (myServerState && player) {
+                            const serverX = myServerState.x;
+                            const serverY = myServerState.y;
+                            
+                            // 计算预测位置与服务器位置的差异
+                            const errorX = serverX - prediction.x;
+                            const errorY = serverY - prediction.y;
+                            
+                            // 温和调和：逐渐修正预测位置
+                            const reconcileRate = 0.1; // 10%的调和率
+                            prediction.x += errorX * reconcileRate;
+                            prediction.y += errorY * reconcileRate;
+                            
+                            // 更新本地玩家精灵位置
+                            player.setPosition(prediction.x, prediction.y);
+                        }
+                        
+                        // 更新其他玩家
+                        updateOtherPlayers();
+                    }
+                    break;
+                    
+                case 'player_join':
+                    // 兼容性消息
+                    if (message.data.success) {
+                        console.log('加入游戏成功');
+                    }
+                    break;
+                    
+                default:
+                    console.log('收到未知消息类型:', message.type);
+            }
+        }
+
+        // 发送输入状态到服务器
+        function sendInputs() {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                const inputData = {
+                    up: gameState.inputs.up,
+                    down: gameState.inputs.down,
+                    left: gameState.inputs.left,
+                    right: gameState.inputs.right
+                };
+                
+                ws.send(JSON.stringify({
+                    type: 'input',
+                    data: inputData
+                }));
+            }
+        }
+
+        // 客户端预测移动
+        function predictMovement(deltaTime) {
+            if (!gameState.myPlayerId) return;
+            
+            let dx = 0, dy = 0;
+            
+            if (gameState.inputs.left) dx -= 1;
+            if (gameState.inputs.right) dx += 1;
+            if (gameState.inputs.up) dy -= 1;
+            if (gameState.inputs.down) dy += 1;
+            
+            // 标准化对角线移动
+            if (dx !== 0 && dy !== 0) {
+                dx *= 0.707;
+                dy *= 0.707;
+            }
+            
+            // 应用预测移动
+            prediction.x += dx * prediction.speed * deltaTime;
+            prediction.y += dy * prediction.speed * deltaTime;
+            
+            // 边界检查
+            prediction.x = Math.max(16, Math.min(784, prediction.x));
+            prediction.y = Math.max(16, Math.min(584, prediction.y));
+            
+            // 更新本地玩家精灵位置
+            if (player) {
+                player.setPosition(prediction.x, prediction.y);
+            }
+        }
+
+        // 更新其他玩家
+        function updateOtherPlayers() {
+            if (!game || !game.scene || !game.scene.scenes[0]) return;
+            const scene = game.scene.scenes[0];
+            
+            // 为新玩家创建精灵
+            for (const [playerId, playerData] of Object.entries(gameState.players)) {
+                if (playerId === gameState.myPlayerId) continue; // 跳过自己
+                
+                if (!otherPlayerSprites[playerId]) {
+                    // 创建其他玩家精灵
+                    const otherPlayer = scene.add.graphics({ x: playerData.x, y: playerData.y });
+                    otherPlayer.fillStyle(0x00ff00, 1); // 绿色
+                    otherPlayer.fillCircle(0, 0, 8);
+                    otherPlayer.setDepth(10);
+                    
+                    // 添加名称标签
+                    const nameText = scene.add.text(0, -20, playerData.name, {
+                        fontSize: '12px',
+                        fill: '#ffffff',
+                        align: 'center'
+                    });
+                    nameText.setOrigin(0.5, 0.5);
+                    nameText.setDepth(11);
+                    
+                    otherPlayerSprites[playerId] = {
+                        sprite: otherPlayer,
+                        nameText: nameText,
+                        targetX: playerData.x,
+                        targetY: playerData.y
+                    };
+                } else {
+                    // 更新目标位置（用于插值）
+                    const playerSprite = otherPlayerSprites[playerId];
+                    playerSprite.targetX = playerData.x;
+                    playerSprite.targetY = playerData.y;
+                }
+            }
+            
+            // 移除已离开的玩家
+            for (const playerId in otherPlayerSprites) {
+                if (!gameState.players[playerId]) {
+                    otherPlayerSprites[playerId].sprite.destroy();
+                    otherPlayerSprites[playerId].nameText.destroy();
+                    delete otherPlayerSprites[playerId];
+                }
+            }
+        }
+
+        // 插值其他玩家位置
+        function interpolateOtherPlayers() {
+            for (const playerId in otherPlayerSprites) {
+                const playerSprite = otherPlayerSprites[playerId];
+                const currentX = playerSprite.sprite.x;
+                const currentY = playerSprite.sprite.y;
+                const targetX = playerSprite.targetX;
+                const targetY = playerSprite.targetY;
+                
+                // 平滑插值到目标位置
+                const lerpRate = 0.2; // 20%的插值率
+                const newX = currentX + (targetX - currentX) * lerpRate;
+                const newY = currentY + (targetY - currentY) * lerpRate;
+                
+                playerSprite.sprite.setPosition(newX, newY);
+                playerSprite.nameText.setPosition(newX, newY - 20);
+            }
+        }
+
+        // 更新UI状态
+        function updateUIStatus() {
+            const connectionText = document.getElementById('connection-text');
+            const playerIdText = document.getElementById('player-id');
+            const playerCountText = document.getElementById('player-count');
+            
+            if (connectionText) {
+                connectionText.textContent = gameState.connected ? '已连接' : '未连接';
+            }
+            if (playerIdText) {
+                playerIdText.textContent = gameState.myPlayerId || '-';
+            }
+            if (playerCountText) {
+                const playerCount = Object.keys(gameState.players).length;
+                playerCountText.textContent = playerCount.toString();
+            }
+        }
+
+        // 更新状态显示
+        function updateStatus(text) {
+            document.getElementById('status-text').textContent = text;
+        }
+
+        // Phaser游戏配置
+        const config = {
+            type: Phaser.AUTO,
+            width: 800,
+            height: 600,
+            parent: 'game',
+            physics: {
+                default: 'arcade',
+                arcade: {
+                    gravity: { y: 0 }
+                }
+            },
+            scene: {
+                preload: preload,
+                create: create,
+                update: update
+            },
+            render: {
+                pixelArt: true,
+                antialias: false
+            }
+        };
+
+        function preload() {
+            updateStatus('正在加载资源...');
+            // 创建简单的颜色纹理
+            this.add.graphics()
+                .fillStyle(0xff0000)
+                .fillRect(0, 0, 16, 16)
+                .generateTexture('player', 16, 16);
+        }
+
+        function create() {
+            updateStatus('游戏已启动，等待服务器连接...');
+            
+            // 创建本地玩家精灵
+            player = this.add.graphics({ x: 400, y: 300 });
+            player.fillStyle(0xff0000, 1); // 红色表示本地玩家
+            player.fillCircle(0, 0, 8);
+            player.setDepth(10);
+            
+            // 设置相机跟随
+            this.cameras.main.startFollow(player);
+            this.cameras.main.setZoom(1);
+            
+            // 键盘输入处理
+            const cursors = this.input.keyboard.createCursorKeys();
+            const wasd = this.input.keyboard.addKeys('W,S,A,D');
+            
+            // 输入状态更新
+            this.inputUpdate = () => {
+                const newInputs = {
+                    up: cursors.up.isDown || wasd.W.isDown,
+                    down: cursors.down.isDown || wasd.S.isDown,
+                    left: cursors.left.isDown || wasd.A.isDown,
+                    right: cursors.right.isDown || wasd.D.isDown
+                };
+                
+                // 检查输入是否改变
+                const inputChanged = 
+                    newInputs.up !== gameState.inputs.up ||
+                    newInputs.down !== gameState.inputs.down ||
+                    newInputs.left !== gameState.inputs.left ||
+                    newInputs.right !== gameState.inputs.right;
+                
+                gameState.inputs = newInputs;
+                
+                // 如果输入改变或定期发送，则发送输入状态
+                const now = Date.now();
+                if (inputChanged || now - lastInputTime > inputInterval) {
+                    sendInputs();
+                    lastInputTime = now;
+                }
+            };
+        }
+
+        let lastTime = 0;
+        function update(time) {
+            const deltaTime = lastTime ? (time - lastTime) / 1000 : 0;
+            lastTime = time;
+            
+            // 更新输入
+            if (this.inputUpdate) {
+                this.inputUpdate();
+            }
+            
+            // 客户端预测
+            if (gameState.connected && gameState.myPlayerId) {
+                predictMovement(deltaTime);
+            }
+            
+            // 插值其他玩家
+            interpolateOtherPlayers();
+        }
+
+        // 启动游戏
+        function startGame() {
+            updateStatus('正在连接服务器...');
+            
+            // 检查服务器是否可用
+            fetch('http://localhost:9000/api/map')
+                .then(response => {
+                    if (!response.ok) {
+                        throw new Error('服务器响应错误');
+                    }
+                    updateStatus('服务器连接成功，正在启动游戏...');
+                    game = new Phaser.Game(config);
+                    
+                    // 建立WebSocket连接
+                    connectWebSocket();
+                })
+                .catch(error => {
+                    updateStatus('无法连接到服务器，请确保Go服务器正在运行在端口9000');
+                    console.error('服务器连接失败:', error);
+                });
+        }
+
+        // 页面加载完成后启动游戏
+        window.addEventListener('load', startGame);
+    </script>
+</body>
+</html>

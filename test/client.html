@@ -1,0 +1,1010 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Go后端驱动的游戏地图</title>
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.70.0/dist/phaser.min.js"></script>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            background: #222;
+            color: white;
+            font-family: Arial, sans-serif;
+        }
+        #game-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        #info {
+            margin-bottom: 10px;
+            text-align: center;
+        }
+        #status {
+            margin-top: 10px;
+            padding: 10px;
+            background: #333;
+            border-radius: 5px;
+            max-width: 800px;
+        }
+    </style>
+</head>
+<body>
+    <div id="game-container">
+        <div id="info">
+            <h1>Go后端驱动的游戏地图</h1>
+            <p>地图数据和瓦片集图片都来自Go服务器</p>
+        </div>
+        <div id="connectionStatus" style="position: absolute; top: 10px; right: 10px; background: rgba(0,0,0,0.7); color: white; padding: 10px; border-radius: 5px; font-size: 12px;">
+            <div>连接状态: <span id="connection-text">未连接</span></div>
+            <div>房间: <span id="room-text">-</span></div>
+            <div>在线玩家: <span id="player-count">0</span></div>
+        </div>
+        
+        <!-- 昵称输入界面 -->
+        <div id="nameInputModal" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); display: none; z-index: 1000; justify-content: center; align-items: center;">
+            <div style="background: white; padding: 30px; border-radius: 10px; text-align: center; max-width: 500px;">
+                <h3 style="margin-top: 0; color: #333;">欢迎来到多人游戏！</h3>
+                <p style="color: #666; margin-bottom: 20px;">请输入您的昵称并选择人物开始游戏</p>
+                
+                <div style="margin-bottom: 20px;">
+                    <label style="display: block; color: #333; margin-bottom: 5px; font-weight: bold;">昵称:</label>
+                    <input type="text" id="playerNameInput" placeholder="输入昵称..." style="width: 200px; padding: 10px; border: 2px solid #ddd; border-radius: 5px; font-size: 16px;" maxlength="20">
+                </div>
+                
+                <div style="margin-bottom: 20px;">
+                    <label style="display: block; color: #333; margin-bottom: 10px; font-weight: bold;">选择人物:</label>
+                    <div id="characterSelector" style="display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; max-height: 200px; overflow-y: auto;">
+                        <div style="color: #666; padding: 20px;">正在加载人物列表...</div>
+                    </div>
+                </div>
+                
+                <button id="joinGameBtn" style="background: #4CAF50; color: white; border: none; padding: 12px 24px; border-radius: 5px; font-size: 16px; cursor: pointer; opacity: 0.5;" disabled>加入游戏</button>
+            </div>
+        </div>
+        <div id="game"></div>
+        <div id="status">
+            <div>状态: <span id="status-text">正在加载...</span></div>
+            <div>操作: 使用WASD键移动红色玩家</div>
+        </div>
+    </div>
+
+    <script>
+        let game;
+        let player;
+        let cursors;
+        let map;
+        let walkLayer;
+        let torchLight;
+        let teleportPoints = [];
+        let lastTeleportTime = 0;
+        const teleportCooldown = 1000;
+        let monsters = [];
+        let bullets = [];
+        let attackKeys;
+        let healthText;
+        let playerHealth = 100;
+        let playerMaxHealth = 100;
+        let lastAttackTimes = { j: 0, k: 0, l: 0 };
+        const attackCooldowns = { j: 500, k: 1000, l: 1500 };
+        let lastMoveDirX = 1;
+        let lastMoveDirY = 0;
+
+        // 游戏状态
+        const gameState = {
+            player: {
+                id: null,
+                name: '',
+                characterId: null,
+                x: 200,
+                y: 200,
+                speed: 2
+            },
+            otherPlayers: {},
+            camera: {
+                x: 0,
+                y: 0
+            },
+            connected: false,
+            roomId: 'room1'
+        };
+        
+        // 人物选择相关
+        let availableCharacters = [];
+        let selectedCharacterId = null;
+
+        // 输入状态跟踪（权威服务器模式）
+        let inputState = {
+            up: false,
+            down: false,
+            left: false,
+            right: false
+        };
+        let lastInputTime = 0;
+        const inputThrottle = 50; // 50ms发送一次输入状态
+        let otherPlayerSprites = {}; // 存储其他玩家的精灵对象
+        
+        // 客户端预测和插值
+        let prediction = { x: 0, y: 0 };
+        let serverPosition = { x: 0, y: 0 };
+        let lastServerUpdate = 0;
+        const PLAYER_SPEED = 160; // 像素/秒，与服务器保持一致
+        const INTERPOLATION_FACTOR = 0.15; // 插值系数
+
+        // WebSocket连接
+        let ws = null;
+        let reconnectAttempts = 0;
+        const maxReconnectAttempts = 5;
+        
+        // WebSocket连接函数
+        function connectWebSocket() {
+            const wsUrl = 'ws://localhost:9001/ws';
+            ws = new WebSocket(wsUrl);
+
+            ws.onopen = function() {
+                console.log('WebSocket连接已建立');
+                gameState.connected = true;
+                reconnectAttempts = 0;
+                updateUIStatus();
+                
+                // 权威服务器会自动发送welcome消息，无需主动发送player_join
+                console.log('等待服务器welcome消息...');
+                
+                // 显示昵称输入界面让用户设置昵称
+                showNameInput();
+            };
+
+            ws.onmessage = function(event) {
+                try {
+                    const message = JSON.parse(event.data);
+                    handleWebSocketMessage(message);
+                } catch (error) {
+                    console.error('解析WebSocket消息失败:', error);
+                }
+            };
+
+            ws.onclose = function(event) {
+                console.log('WebSocket连接已关闭, 代码:', event.code, '原因:', event.reason);
+                gameState.connected = false;
+                updateUIStatus();
+                
+                // 清空其他玩家
+                gameState.otherPlayers = {};
+                
+                // 只有在非正常关闭时才尝试重连
+                if (event.code !== 1000 && event.code !== 1001 && reconnectAttempts < maxReconnectAttempts) {
+                    reconnectAttempts++;
+                    console.log(`尝试重连... (${reconnectAttempts}/${maxReconnectAttempts})`);
+                    setTimeout(connectWebSocket, 2000);
+                }
+            };
+
+            ws.onerror = function(error) {
+                console.error('WebSocket错误:', error);
+            };
+        }
+        
+        // 页面关闭时清理WebSocket连接
+        window.addEventListener('beforeunload', function() {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.close(1000, '页面关闭');
+            }
+        });
+        
+        // 页面隐藏时暂停连接
+        document.addEventListener('visibilitychange', function() {
+            if (document.hidden) {
+                // 页面隐藏时不做任何操作，保持连接
+            } else {
+                // 页面显示时检查连接状态
+                if (!gameState.connected && reconnectAttempts < maxReconnectAttempts) {
+                    connectWebSocket();
+                }
+            }
+        });
+
+        // 发送WebSocket消息
+        function sendMessage(type, data) {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ type: type, data: data }));
+            }
+        }
+
+        // 加载可用人物列表
+        async function loadCharacters() {
+            try {
+                const response = await fetch('http://localhost:9001/api/admin/characters');
+                const data = await response.json();
+                
+                if (data.success && data.data) {
+                    availableCharacters = data.data;
+                    renderCharacterSelector();
+                } else {
+                    console.error('加载人物列表失败:', data.message);
+                    document.getElementById('characterSelector').innerHTML = 
+                        '<div style="color: #f44336; padding: 20px;">加载人物列表失败</div>';
+                }
+            } catch (error) {
+                console.error('获取人物列表时出错:', error);
+                document.getElementById('characterSelector').innerHTML = 
+                    '<div style="color: #f44336; padding: 20px;">网络错误，无法加载人物列表</div>';
+            }
+        }
+        
+        // 渲染人物选择器
+        function renderCharacterSelector() {
+            const selector = document.getElementById('characterSelector');
+            
+            if (availableCharacters.length === 0) {
+                selector.innerHTML = '<div style="color: #666; padding: 20px;">暂无可用人物</div>';
+                return;
+            }
+            
+            selector.innerHTML = '';
+            
+            availableCharacters.forEach(character => {
+                const characterDiv = document.createElement('div');
+                characterDiv.style.cssText = `
+                    border: 2px solid #ddd;
+                    border-radius: 8px;
+                    padding: 10px;
+                    cursor: pointer;
+                    text-align: center;
+                    min-width: 80px;
+                    transition: all 0.3s;
+                    background: white;
+                `;
+                
+                characterDiv.innerHTML = `
+                    <img src="http://localhost:9001/uploads/characters/${character.fileName}" 
+                         alt="${character.name}" 
+                         style="width: 60px; height: 80px; object-fit: cover; border-radius: 4px; margin-bottom: 5px;">
+                    <div style="font-size: 12px; color: #333; font-weight: bold;">${character.name}</div>
+                `;
+                
+                characterDiv.onclick = function() {
+                    selectCharacter(character.id, characterDiv);
+                };
+                
+                selector.appendChild(characterDiv);
+            });
+        }
+        
+        // 选择人物
+        function selectCharacter(characterId, element) {
+            // 移除之前选中的样式
+            document.querySelectorAll('#characterSelector > div').forEach(div => {
+                div.style.border = '2px solid #ddd';
+                div.style.background = 'white';
+            });
+            
+            // 添加选中样式
+            element.style.border = '2px solid #4CAF50';
+            element.style.background = '#f0f8f0';
+            
+            selectedCharacterId = characterId;
+            
+            // 启用加入游戏按钮
+            const joinBtn = document.getElementById('joinGameBtn');
+            joinBtn.disabled = false;
+            joinBtn.style.opacity = '1';
+        }
+        
+        // 显示昵称输入界面
+        function showNameInput() {
+            const modal = document.getElementById('nameInputModal');
+            const input = document.getElementById('playerNameInput');
+            const button = document.getElementById('joinGameBtn');
+            
+            modal.style.display = 'flex';
+            input.focus();
+            
+            // 加载人物列表
+            loadCharacters();
+            
+            // 按钮点击事件
+            button.onclick = function() {
+                if (!selectedCharacterId) {
+                    alert('请选择一个人物！');
+                    return;
+                }
+                const playerName = input.value.trim() || '匿名玩家';
+                joinGame(playerName, selectedCharacterId);
+            };
+            
+            // 回车键事件
+            input.onkeypress = function(e) {
+                if (e.key === 'Enter') {
+                    if (!selectedCharacterId) {
+                        alert('请选择一个人物！');
+                        return;
+                    }
+                    const playerName = input.value.trim() || '匿名玩家';
+                    joinGame(playerName, selectedCharacterId);
+                }
+            };
+        }
+        
+        // 加入游戏
+        function joinGame(playerName, characterId) {
+            gameState.player.name = playerName;
+            gameState.player.characterId = characterId;
+            
+            // 隐藏输入界面
+            document.getElementById('nameInputModal').style.display = 'none';
+            
+            // 发送加入游戏消息
+            sendMessage('player_join', {
+                playerName: playerName,
+                characterId: characterId,
+                roomId: gameState.roomId
+            });
+        }
+        
+        // 更新UI状态
+        function updateUIStatus() {
+            const connectionText = document.getElementById('connection-text');
+            const roomText = document.getElementById('room-text');
+            const playerCountText = document.getElementById('player-count');
+            
+            if (connectionText) {
+                connectionText.textContent = gameState.connected ? '已连接' : '未连接';
+            }
+            if (roomText) {
+                roomText.textContent = gameState.roomId || '-';
+            }
+            if (playerCountText) {
+                const playerCount = Object.keys(gameState.otherPlayers).length + (gameState.player.id ? 1 : 0);
+                playerCountText.textContent = playerCount.toString();
+            }
+        }
+
+        // 处理WebSocket消息
+        function handleWebSocketMessage(message) {
+            switch (message.type) {
+                case 'welcome':
+                    // 权威服务器发送的欢迎消息
+                    gameState.player.id = message.data.id;
+                    gameState.player.x = message.data.x;
+                    gameState.player.y = message.data.y;
+                    console.log('收到服务器欢迎消息，玩家ID:', gameState.player.id, '位置:', message.data.x, message.data.y);
+                    
+                    // 更新玩家精灵位置
+                    if (player) {
+                        player.setPosition(message.data.x, message.data.y);
+                        if (player.body && typeof player.body.reset === 'function') {
+                            player.body.reset(message.data.x, message.data.y);
+                        }
+                        // 更新火把光源位置
+                        if (torchLight) {
+                            torchLight.x = message.data.x;
+                            torchLight.y = message.data.y;
+                        }
+                    }
+                    updateUIStatus();
+                    break;
+
+                case 'snapshot':
+                    // 权威服务器发送的游戏快照
+                    if (message.data.players) {
+                        lastServerUpdate = Date.now();
+                        // 更新所有玩家状态
+                        for (const [playerId, playerData] of Object.entries(message.data.players)) {
+                            if (playerId === gameState.player.id) {
+                                // 更新服务器权威位置，但使用插值平滑移动
+                                serverPosition.x = playerData.x;
+                                serverPosition.y = playerData.y;
+                                gameState.player.x = playerData.x;
+                                gameState.player.y = playerData.y;
+                                
+                                // 如果是第一次接收位置，直接设置
+                                if (prediction.x === 0 && prediction.y === 0) {
+                                    prediction.x = playerData.x;
+                                    prediction.y = playerData.y;
+                                    if (player) {
+                                        player.setPosition(playerData.x, playerData.y);
+                                    }
+                                }
+                            } else {
+                                // 更新其他玩家
+                                gameState.otherPlayers[playerId] = {
+                                    id: playerId,
+                                    name: playerData.name,
+                                    x: playerData.x,
+                                    y: playerData.y
+                                };
+                            }
+                        }
+                        
+                        // 移除已离开的玩家
+                        for (const playerId in gameState.otherPlayers) {
+                            if (!message.data.players[playerId]) {
+                                delete gameState.otherPlayers[playerId];
+                            }
+                        }
+                        
+                        updateUIStatus();
+                        
+                        // 更新其他玩家渲染
+                        if (game && game.scene && game.scene.scenes && game.scene.scenes[0]) {
+                            updateOtherPlayers(game.scene.scenes[0]);
+                        }
+                    }
+                    break;
+
+                case 'player_join':
+                    // 保持兼容性，处理昵称设置
+                    if (message.data.success) {
+                        console.log('昵称设置成功');
+                    }
+                    break;
+
+                // 保留攻击和怪物更新逻辑以备将来使用
+                case 'player_attack':
+                    // 攻击效果处理（暂时保留）
+                    break;
+
+                case 'monster_update':
+                    // 怪物更新处理（暂时保留）
+                    break;
+
+                case 'player_update':
+                    // 玩家状态更新（暂时保留）
+                    break;
+
+                case 'error':
+                    console.error('服务器错误:', message.data.message);
+                    alert('错误: ' + message.data.message);
+                    break;
+            }
+        }
+        
+        // 游戏配置
+        const config = {
+            type: Phaser.AUTO,
+            width: 800,
+            height: 600,
+            parent: 'game',
+            physics: {
+                default: 'arcade',
+                arcade: {
+                    gravity: { y: 0 }
+                }
+            },
+            scene: {
+                preload: preload,
+                create: create,
+                update: update
+            },
+            render: {
+                pixelArt: true,
+                antialias: false
+            }
+        };
+
+        // 更新状态显示
+        function updateStatus(text) {
+            document.getElementById('status-text').textContent = text;
+        }
+
+        // 预加载资源
+        function preload() {
+            updateStatus('正在加载地图和素材...');
+            
+            // 直接加载本地文件，与index.html保持一致
+            this.load.image('tiles', 't.png');
+            this.load.tilemapTiledJSON('map', 'map1.tmj');
+            
+            // 监听加载完成事件
+            this.load.on('complete', () => {
+                updateStatus('资源加载完成，正在初始化游戏...');
+            });
+            
+            this.load.on('loaderror', (file) => {
+                updateStatus(`加载失败: ${file.key} - 请检查文件是否存在`);
+            });
+        }
+
+        // 创建游戏场景
+        function create() {
+            try {
+                updateStatus('正在创建地图...');
+                
+                // 启用光照
+                this.lights.enable();
+                this.lights.setAmbientColor(0x404040);
+
+                // 使用与game.js相同的方式创建地图
+                map = this.make.tilemap({ key: 'map' });
+                
+                // 添加瓦片集，使用与game.js相同的参数
+                const tileset = map.addTilesetImage('t', 'tiles');
+                
+                // 创建图层
+                const layer1 = map.createLayer('layer1', tileset, 0, 0); // 主图层
+                walkLayer = map.createLayer('walk', tileset, 0, 0);       // 碰撞图层
+                
+                if (layer1) {
+                    layer1.setPipeline('Light2D');
+                }
+
+                if (walkLayer) {
+                    walkLayer.setAlpha(0); // 隐藏碰撞图层
+                }
+                
+                // 找到可行走的出生点
+                const spawnPoint = findValidSpawnPoint();
+                
+                // 创建玩家
+                player = this.add.graphics({ x: spawnPoint.x, y: spawnPoint.y });
+                player.fillStyle(0xff0000, 1);
+                player.fillCircle(0, 0, 10);
+                player.setPipeline('Light2D');
+                
+                // 提升渲染层级，确保在地图之上
+                player.setDepth(10);
+                
+                // 添加物理体
+                this.physics.add.existing(player);
+                player.body.setCollideWorldBounds(true);
+                player.body.setSize(20, 20);
+
+                // 创建火把光源
+                torchLight = this.lights.addLight(spawnPoint.x, spawnPoint.y, 150)
+                    .setColor(0xffa500)
+                    .setIntensity(2);
+                
+                // 设置摄像机
+                this.cameras.main.startFollow(player);
+                this.cameras.main.setZoom(1);
+                
+                // 设置世界边界
+                const worldWidth = map.widthInPixels;
+                const worldHeight = map.heightInPixels;
+                this.physics.world.setBounds(0, 0, worldWidth, worldHeight);
+                this.cameras.main.setBounds(0, 0, worldWidth, worldHeight);
+                
+                // 设置键盘控制
+                cursors = this.input.keyboard.addKeys('W,A,S,D');
+                attackKeys = this.input.keyboard.addKeys('J,K,L');
+
+                // 初始化血量显示
+                healthText = this.add.text(16, 16, 'HP: ' + playerHealth + '/' + playerMaxHealth, { fontSize: '16px', color: '#ffffff' });
+                healthText.setScrollFactor(0);
+                
+                // 设置初始游戏状态
+                gameState.player.x = player.x;
+                gameState.player.y = player.y;
+                
+                // 立即渲染当前已存在的其他玩家
+                updateOtherPlayers(this);
+                
+                updateStatus('游戏初始化完成！使用WASD移动');
+                
+            } catch (error) {
+                console.error('创建游戏场景时出错:', error);
+                updateStatus(`初始化失败: ${error.message}`);
+            }
+        }
+
+        // 游戏更新循环
+        function update(time, delta) {
+            if (!player) return;
+            
+            const deltaTime = delta / 1000; // 转换为秒
+            const now = Date.now();
+            
+            // 客户端预测：根据当前输入状态预测移动
+            if (gameState.player.id) {
+                let dx = 0, dy = 0;
+                if (inputState.left) dx -= 1;
+                if (inputState.right) dx += 1;
+                if (inputState.up) dy -= 1;
+                if (inputState.down) dy += 1;
+                
+                // 标准化对角线移动
+                if (dx !== 0 && dy !== 0) {
+                    dx *= 0.707;
+                    dy *= 0.707;
+                }
+                
+                // 应用预测移动
+                prediction.x += dx * PLAYER_SPEED * deltaTime;
+                prediction.y += dy * PLAYER_SPEED * deltaTime;
+                
+                // 向服务器位置插值校正
+                if (now - lastServerUpdate < 200) { // 200ms内的服务器数据有效
+                    prediction.x += (serverPosition.x - prediction.x) * INTERPOLATION_FACTOR;
+                    prediction.y += (serverPosition.y - prediction.y) * INTERPOLATION_FACTOR;
+                }
+                
+                // 更新玩家精灵位置
+                player.setPosition(prediction.x, prediction.y);
+                if (player.body && typeof player.body.reset === 'function') {
+                    player.body.reset(prediction.x, prediction.y);
+                }
+            }
+
+            // 更新其他玩家的插值移动
+            updateOtherPlayers(this);
+
+            // 更新火把光源
+            if (torchLight) {
+                torchLight.x = player.x;
+                torchLight.y = player.y;
+                const time = this.time.now * 0.001;
+                const baseIntensity = 1.8;
+                const flicker = Math.sin(time * 2.1) * 0.05 + Math.cos(time * 1.7) * 0.03;
+                torchLight.setIntensity(baseIntensity + flicker);
+            }
+
+            // 更新血量显示
+            if (healthText) {
+                healthText.setText('HP: ' + playerHealth + '/' + playerMaxHealth);
+            }
+            
+            // 更新其他玩家精灵
+            updateOtherPlayers(this);
+        }
+
+        // 检查位置是否可行走
+        function canMoveToPosition(x, y) {
+            if (!walkLayer || !map) return true;
+            
+            const tileX = Math.floor(x / map.tileWidth);
+            const tileY = Math.floor(y / map.tileHeight);
+            
+            if (tileX < 0 || tileX >= map.width || tileY < 0 || tileY >= map.height) {
+                return false;
+            }
+            
+            const tile = walkLayer.getTileAt(tileX, tileY);
+            return tile !== null;
+        }
+
+        // 找到一个有效的出生点
+        function findValidSpawnPoint() {
+            if (!walkLayer || !map) {
+                return { x: 100, y: 100 }; // 默认位置
+            }
+            
+            // 遍历地图寻找第一个有效的walk瓦片
+            for (var y = 0; y < map.height; y++) {
+                for (var x = 0; x < map.width; x++) {
+                    var tile = walkLayer.getTileAt(x, y);
+                    if (tile !== null) {
+                        // 返回瓦片中心的世界坐标
+                        return {
+                            x: x * map.tileWidth + map.tileWidth / 2,
+                            y: y * map.tileHeight + map.tileHeight / 2
+                        };
+                    }
+                }
+            }
+            
+            // 如果没有找到有效瓦片，返回默认位置
+            return { x: 100, y: 100 };
+        }
+
+        // 生成传送点
+        function generateTeleportPoints() {
+            if (!walkLayer) return;
+            
+            var validTiles = [];
+            
+            // 收集所有有效的walk瓦片位置
+            for (var y = 0; y < map.height; y++) {
+                for (var x = 0; x < map.width; x++) {
+                    var tile = walkLayer.getTileAt(x, y);
+                    if (tile !== null) {
+                        validTiles.push({
+                            x: (x * map.tileWidth) + (map.tileWidth / 2),
+                            y: (y * map.tileHeight) + (map.tileHeight / 2)
+                        });
+                    }
+                }
+            }
+            
+            if (validTiles.length < 2) {
+                console.error("Not enough valid tiles for teleport points");
+                return;
+            }
+            
+            // 随机选择两个不同的位置
+            var index1 = Math.floor(Math.random() * validTiles.length);
+            var index2;
+            do {
+                index2 = Math.floor(Math.random() * validTiles.length);
+            } while (index2 === index1);
+            
+            // 创建传送点视觉效果
+            var teleport1 = this.add.graphics({ x: validTiles[index1].x, y: validTiles[index1].y });
+            teleport1.fillStyle(0x00ffff, 0.8); // 青色
+            teleport1.fillCircle(0, 0, 15);
+            teleport1.setPipeline('Light2D');
+            
+            var teleport2 = this.add.graphics({ x: validTiles[index2].x, y: validTiles[index2].y });
+            teleport2.fillStyle(0xff00ff, 0.8); // 紫色
+            teleport2.fillCircle(0, 0, 15);
+            teleport2.setPipeline('Light2D');
+            
+            // 为传送点添加光源效果
+            this.lights.addLight(validTiles[index1].x, validTiles[index1].y, 100)
+                .setColor(0x00ffff)
+                .setIntensity(1.5);
+                
+            this.lights.addLight(validTiles[index2].x, validTiles[index2].y, 100)
+                .setColor(0xff00ff)
+                .setIntensity(1.5);
+            
+            // 存储传送点信息
+            teleportPoints = [
+                {
+                    x: validTiles[index1].x,
+                    y: validTiles[index1].y,
+                    graphic: teleport1,
+                    targetIndex: 1 // 传送到第二个点
+                },
+                {
+                    x: validTiles[index2].x,
+                    y: validTiles[index2].y,
+                    graphic: teleport2,
+                    targetIndex: 0 // 传送到第一个点
+                }
+             ];
+        }
+
+        // 生成怪物
+        function generateMonsters() {
+            if (!walkLayer) return;
+            
+            var validTiles = [];
+            
+            // 收集所有有效的walk瓦片位置
+            for (var y = 0; y < map.height; y++) {
+                for (var x = 0; x < map.width; x++) {
+                    var tile = walkLayer.getTileAt(x, y);
+                    if (tile !== null) {
+                        var worldX = (x * map.tileWidth) + (map.tileWidth / 2);
+                        var worldY = (y * map.tileHeight) + (map.tileHeight / 2);
+                        
+                        // 确保怪物不会生成在玩家附近
+                        var distanceToPlayer = Math.sqrt(
+                            Math.pow(worldX - player.x, 2) + 
+                            Math.pow(worldY - player.y, 2)
+                        );
+                        
+                        if (distanceToPlayer > 150) {
+                            validTiles.push({ x: worldX, y: worldY });
+                        }
+                    }
+                }
+            }
+            
+            if (validTiles.length === 0) {
+                console.error("No valid tiles for monster spawn");
+                return;
+            }
+            
+            // 随机选择一个位置生成怪物
+            var spawnIndex = Math.floor(Math.random() * validTiles.length);
+            var spawnPos = validTiles[spawnIndex];
+            
+            // 创建怪物视觉效果
+            var monster = this.add.graphics({ x: spawnPos.x, y: spawnPos.y });
+            monster.fillStyle(0xff4444, 1); // 红色
+            monster.fillCircle(0, 0, 12); // 比玩家稍大
+            monster.setPipeline('Light2D');
+            
+            // 为怪物添加物理体
+            this.physics.add.existing(monster);
+            monster.body.setCollideWorldBounds(true);
+            monster.body.setSize(24, 24);
+            
+            // 为怪物添加红色光源并保存引用
+            var monsterLight = this.lights.addLight(spawnPos.x, spawnPos.y, 80)
+                .setColor(0xff4444)
+                .setIntensity(1.2);
+            
+            // 怪物AI属性
+            var monsterData = {
+                graphic: monster,
+                x: spawnPos.x,
+                y: spawnPos.y,
+                originalX: spawnPos.x, // 原始位置
+                originalY: spawnPos.y,
+                light: monsterLight, // 保存光源引用
+                state: 'idle', // idle, chase, attack
+                detectionRange: 120, // 检测范围
+                attackRange: 100, // 攻击范围
+                patrolRange: 50, // 巡逻范围
+                speed: 80,
+                lastShotTime: 0,
+                shotCooldown: 1500, // 射击冷却时间
+                health: 3
+            };
+            
+            monsters.push(monsterData);
+        }
+
+        // 键盘输入处理（权威服务器模式）
+        document.addEventListener('keydown', (e) => {
+            let inputChanged = false;
+            
+            if (e.key === 'w' || e.key === 'W' || e.key === 'ArrowUp') {
+                if (!inputState.up) {
+                    inputState.up = true;
+                    inputChanged = true;
+                }
+            }
+            if (e.key === 's' || e.key === 'S' || e.key === 'ArrowDown') {
+                if (!inputState.down) {
+                    inputState.down = true;
+                    inputChanged = true;
+                }
+            }
+            if (e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft') {
+                if (!inputState.left) {
+                    inputState.left = true;
+                    inputChanged = true;
+                }
+            }
+            if (e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight') {
+                if (!inputState.right) {
+                    inputState.right = true;
+                    inputChanged = true;
+                }
+            }
+            
+            if (inputChanged) {
+                sendInputState();
+            }
+        });
+        
+        document.addEventListener('keyup', (e) => {
+            let inputChanged = false;
+            
+            if (e.key === 'w' || e.key === 'W' || e.key === 'ArrowUp') {
+                if (inputState.up) {
+                    inputState.up = false;
+                    inputChanged = true;
+                }
+            }
+            if (e.key === 's' || e.key === 'S' || e.key === 'ArrowDown') {
+                if (inputState.down) {
+                    inputState.down = false;
+                    inputChanged = true;
+                }
+            }
+            if (e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft') {
+                if (inputState.left) {
+                    inputState.left = false;
+                    inputChanged = true;
+                }
+            }
+            if (e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight') {
+                if (inputState.right) {
+                    inputState.right = false;
+                    inputChanged = true;
+                }
+            }
+            
+            if (inputChanged) {
+                sendInputState();
+            }
+        });
+
+        // 发送输入状态到服务器
+        function sendInputState() {
+            if (!gameState.connected) return;
+            
+            // 移除节流，立即发送输入状态以提高响应性
+            sendMessage('input', {
+                up: inputState.up,
+                down: inputState.down,
+                left: inputState.left,
+                right: inputState.right
+            });
+        }
+
+        // 更新其他玩家精灵
+        function updateOtherPlayers(scene) {
+            // 为新玩家创建精灵
+            for (const [playerId, playerData] of Object.entries(gameState.otherPlayers)) {
+                if (!otherPlayerSprites[playerId]) {
+                    // 创建其他玩家的精灵
+                    const otherPlayer = scene.add.graphics({ x: playerData.x, y: playerData.y });
+                    otherPlayer.fillStyle(0x00ff00, 1); // 绿色表示其他玩家
+                    otherPlayer.fillCircle(0, 0, 8);
+                    
+                    // 确保其他玩家在地图之上
+                    otherPlayer.setDepth(10);
+                    
+                    // 添加玩家名称标签
+                    const nameText = scene.add.text(0, -20, playerData.name, {
+                        fontSize: '12px',
+                        fill: '#ffffff',
+                        align: 'center'
+                    });
+                    nameText.setOrigin(0.5, 0.5);
+                    nameText.setDepth(11);
+                    
+                    otherPlayerSprites[playerId] = {
+                        sprite: otherPlayer,
+                        nameText: nameText,
+                        targetX: playerData.x,
+                        targetY: playerData.y,
+                        currentX: playerData.x,
+                        currentY: playerData.y
+                    };
+                } else {
+                    // 更新目标位置并使用插值平滑移动
+                    const playerSprite = otherPlayerSprites[playerId];
+                    playerSprite.targetX = playerData.x;
+                    playerSprite.targetY = playerData.y;
+                    
+                    // 插值移动到目标位置
+                    const interpolationFactor = 0.2;
+                    const distanceThreshold = 1.0; // 距离阈值
+                    
+                    const distanceX = playerSprite.targetX - playerSprite.currentX;
+                    const distanceY = playerSprite.targetY - playerSprite.currentY;
+                    const distance = Math.sqrt(distanceX * distanceX + distanceY * distanceY);
+                    
+                    if (distance < distanceThreshold) {
+                        // 距离很近时直接设置为目标位置
+                        playerSprite.currentX = playerSprite.targetX;
+                        playerSprite.currentY = playerSprite.targetY;
+                    } else {
+                        // 使用插值移动
+                        playerSprite.currentX += distanceX * interpolationFactor;
+                        playerSprite.currentY += distanceY * interpolationFactor;
+                    }
+                    
+                    // 更新精灵位置
+                    playerSprite.sprite.x = playerSprite.currentX;
+                    playerSprite.sprite.y = playerSprite.currentY;
+                    playerSprite.nameText.x = playerSprite.currentX;
+                    playerSprite.nameText.y = playerSprite.currentY - 20;
+                }
+            }
+            
+            // 移除已离开的玩家精灵
+            for (const playerId in otherPlayerSprites) {
+                if (!gameState.otherPlayers[playerId]) {
+                    otherPlayerSprites[playerId].sprite.destroy();
+                    otherPlayerSprites[playerId].nameText.destroy();
+                    delete otherPlayerSprites[playerId];
+                }
+            }
+        }
+
+        // 启动游戏
+        function startGame() {
+            updateStatus('正在连接服务器...');
+            
+            // 检查服务器是否可用
+            fetch('http://localhost:9001/api/map')
+                .then(response => {
+                    if (!response.ok) {
+                        throw new Error('服务器响应错误');
+                    }
+                    updateStatus('服务器连接成功，正在启动游戏...');
+                    game = new Phaser.Game(config);
+                    
+                    // 建立WebSocket连接
+                    connectWebSocket();
+                })
+                .catch(error => {
+                    updateStatus('无法连接到服务器，请确保Go服务器正在运行在端口9001');
+                    console.error('服务器连接失败:', error);
+                });
+        }
+
+        // 页面加载完成后启动游戏
+        window.addEventListener('load', startGame);
+    </script>
+</body>
+</html>

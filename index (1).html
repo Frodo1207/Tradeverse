@@ -1,0 +1,1007 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Phaser Tilemap 渲染器</title>
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.70.0/dist/phaser.min.js"></script>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            min-height: 100vh;
+        }
+        
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+        
+        h1 {
+            text-align: center;
+            margin-bottom: 30px;
+            font-size: 2.5em;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.3);
+        }
+        
+        .upload-section {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            border-radius: 15px;
+            padding: 25px;
+            margin-bottom: 20px;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+        }
+        
+        .upload-group {
+            margin-bottom: 20px;
+            padding: 15px;
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 10px;
+            border-left: 4px solid #3498db;
+        }
+        
+        .upload-group h3 {
+            margin: 0 0 10px 0;
+            color: #ecf0f1;
+            font-size: 1.2em;
+        }
+        
+        input[type="file"] {
+            margin: 10px 0;
+            padding: 8px;
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            border-radius: 5px;
+            color: white;
+            width: 300px;
+        }
+        
+        input[type="file"]::-webkit-file-upload-button {
+            background: #3498db;
+            color: white;
+            border: none;
+            padding: 8px 15px;
+            border-radius: 5px;
+            cursor: pointer;
+            margin-right: 10px;
+        }
+        
+        button {
+            background: linear-gradient(45deg, #3498db, #2980b9);
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 14px;
+            margin: 5px;
+            transition: all 0.3s ease;
+            box-shadow: 0 4px 15px rgba(52, 152, 219, 0.3);
+        }
+        
+        button:hover:not(:disabled) {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(52, 152, 219, 0.4);
+        }
+        
+        button:disabled {
+            background: #7f8c8d;
+            cursor: not-allowed;
+            box-shadow: none;
+        }
+        
+        #renderMapBtn {
+            background: linear-gradient(45deg, #27ae60, #2ecc71);
+            box-shadow: 0 4px 15px rgba(39, 174, 96, 0.3);
+        }
+        
+        #resetBtn {
+            background: linear-gradient(45deg, #e74c3c, #c0392b);
+            box-shadow: 0 4px 15px rgba(231, 76, 60, 0.3);
+        }
+        
+        .file-info {
+            display: block;
+            margin-top: 5px;
+            font-size: 0.9em;
+            color: #bdc3c7;
+            font-style: italic;
+        }
+        
+        .layer-panel {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            border-radius: 15px;
+            padding: 20px;
+            margin-bottom: 20px;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+        }
+        
+        .layer-panel h3 {
+            margin: 0 0 15px 0;
+            color: #ecf0f1;
+        }
+        
+        .layer-control {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 10px;
+            margin: 5px 0;
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 8px;
+            border-left: 3px solid #e67e22;
+        }
+        
+        .layer-control label {
+            font-weight: bold;
+            flex-grow: 1;
+        }
+        
+        .layer-control input[type="checkbox"] {
+            margin-right: 10px;
+            transform: scale(1.2);
+        }
+        
+        .layer-control .layer-key {
+            background: #34495e;
+            color: white;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 0.8em;
+            margin-left: 10px;
+        }
+        
+        #game-container {
+            display: flex;
+            justify-content: center;
+            margin: 20px 0;
+            border-radius: 15px;
+            overflow: hidden;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+        }
+        
+        .status-info {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            border-radius: 10px;
+            padding: 15px;
+            margin-top: 20px;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            font-family: 'Courier New', monospace;
+            font-size: 0.9em;
+            max-height: 200px;
+            overflow-y: auto;
+        }
+        
+        .controls {
+            text-align: center;
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            padding: 20px;
+            border-radius: 15px;
+            margin-top: 20px;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+        }
+        
+        .controls p {
+            margin: 8px 0;
+            font-size: 1.1em;
+        }
+        
+        .success {
+            color: #2ecc71;
+            font-weight: bold;
+        }
+        
+        .error {
+            color: #e74c3c;
+            font-weight: bold;
+        }
+        
+        .warning {
+            color: #f39c12;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>通用地图渲染器</h1>
+        
+        <!-- 文件上传区域 -->
+        <div class="upload-section">
+            <div class="upload-group">
+                <h3>1. 上传地图文件</h3>
+                <input type="file" id="mapFileInput" accept=".tmj,.json" />
+                <button id="uploadMapBtn" disabled>加载地图</button>
+                <span class="file-info" id="mapFileInfo">请选择 .tmj 或 .json 地图文件</span>
+            </div>
+            
+            <div class="upload-group" id="tilesetUploadSection" style="display: none;">
+                <h3>2. 上传素材文件</h3>
+                <div id="tilesetInputsContainer"></div>
+                <button id="uploadTilesetBtn" disabled>确认上传素材</button>
+            </div>
+            
+            <div class="upload-group">
+                <button id="renderMapBtn" disabled>渲染地图</button>
+                <button id="resetBtn">重置</button>
+            </div>
+        </div>
+        
+        <!-- 图层控制面板 -->
+        <div class="layer-panel" id="layerPanel" style="display: none;">
+            <h3>图层控制</h3>
+            <div id="layerControls"></div>
+        </div>
+        
+        <!-- 游戏容器 -->
+        <div id="game-container"></div>
+        
+        <!-- 状态信息 -->
+        <div class="status-info" id="statusInfo"></div>
+    </div>
+    
+    <div class="controls">
+        <p>使用 WASD 或方向键移动红色小人</p>
+        <p>小人只能在可行走区域移动</p>
+        <p>使用鼠标滚轮缩放视角</p>
+        <p>支持动态加载地图文件和素材文件</p>
+    </div>
+
+    <script>
+        // 文件管理器类
+        class FileManager {
+            constructor() {
+                this.mapData = null;
+                this.tilesetFiles = new Map();
+                this.loadedTilesets = new Map();
+            }
+            
+            async loadMapFile(file) {
+                return new Promise((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onload = (e) => {
+                        try {
+                            this.mapData = JSON.parse(e.target.result);
+                            const requiredTilesets = this.mapData.tilesets.map(ts => {
+                                const imageName = ts.image.split('/').pop();
+                                return {
+                                    name: ts.name,
+                                    image: imageName,
+                                };
+                            });
+                            resolve({ mapData: this.mapData, requiredTilesets });
+                        } catch (error) {
+                            reject(new Error('地图文件格式错误: ' + error.message));
+                        }
+                    };
+                    reader.onerror = () => reject(new Error('文件读取失败'));
+                    reader.readAsText(file);
+                });
+            }
+            
+            async loadTilesetFiles(files) {
+                const promises = Array.from(files).map(file => {
+                    return new Promise((resolve, reject) => {
+                        const objectURL = URL.createObjectURL(file);
+                        const img = new Image();
+                        img.onload = () => {
+                            this.tilesetFiles.set(file.name, {
+                                file: file,
+                                dataUrl: objectURL,
+                                image: img,
+                                width: img.width,
+                                height: img.height
+                            });
+                            resolve(file.name);
+                        };
+                        img.onerror = () => {
+                            URL.revokeObjectURL(objectURL);
+                            reject(new Error(`图片加载失败: ${file.name}`));
+                        };
+                        img.src = objectURL;
+                    });
+                });
+                
+                return Promise.all(promises);
+            }
+            
+            getMapData() {
+                return this.mapData;
+            }
+            
+            getTilesetFiles() {
+                return this.tilesetFiles;
+            }
+            
+            reset() {
+                this.mapData = null;
+                this.tilesetFiles.clear();
+                this.loadedTilesets.clear();
+            }
+        }
+        
+        // UI管理器类
+        class UIManager {
+            constructor(fileManager) {
+                this.fileManager = fileManager;
+                this.initializeElements();
+                this.bindEvents();
+            }
+            
+            initializeElements() {
+                this.mapFileInput = document.getElementById('mapFileInput');
+                this.uploadMapBtn = document.getElementById('uploadMapBtn');
+                this.mapFileInfo = document.getElementById('mapFileInfo');
+                
+                this.tilesetUploadSection = document.getElementById('tilesetUploadSection');
+                this.tilesetInputsContainer = document.getElementById('tilesetInputsContainer');
+                this.uploadTilesetBtn = document.getElementById('uploadTilesetBtn');
+                
+                this.renderMapBtn = document.getElementById('renderMapBtn');
+                this.resetBtn = document.getElementById('resetBtn');
+                
+                this.layerPanel = document.getElementById('layerPanel');
+                this.layerControls = document.getElementById('layerControls');
+                this.statusInfo = document.getElementById('statusInfo');
+                
+                this.requiredTilesets = [];
+            }
+            
+            bindEvents() {
+                this.mapFileInput.addEventListener('change', (e) => {
+                    const file = e.target.files[0];
+                    if (file) {
+                        this.uploadMapBtn.disabled = false;
+                        this.mapFileInfo.textContent = `已选择: ${file.name}`;
+                        this.mapFileInfo.className = 'file-info success';
+                    } else {
+                        this.uploadMapBtn.disabled = true;
+                        this.mapFileInfo.textContent = '请选择 .tmj 或 .json 地图文件';
+                        this.mapFileInfo.className = 'file-info';
+                    }
+                });
+                
+                this.uploadMapBtn.addEventListener('click', () => this.handleMapUpload());
+                this.uploadTilesetBtn.addEventListener('click', () => this.handleTilesetUpload());
+                this.renderMapBtn.addEventListener('click', () => this.handleRenderMap());
+                this.resetBtn.addEventListener('click', () => this.handleReset());
+            }
+            
+            async handleMapUpload() {
+                const file = this.mapFileInput.files[0];
+                if (!file) return;
+                
+                try {
+                    this.showStatus('正在加载地图文件...', 'warning');
+                    const { mapData, requiredTilesets } = await this.fileManager.loadMapFile(file);
+                    this.requiredTilesets = requiredTilesets;
+                    this.showStatus('地图文件加载成功! 请上传所需的素材。', 'success');
+                    this.displayTilesetInputs();
+                } catch (error) {
+                    this.showStatus(`地图加载失败: ${error.message}`, 'error');
+                }
+            }
+
+            displayTilesetInputs() {
+                this.tilesetInputsContainer.innerHTML = '';
+                if (this.requiredTilesets.length === 0) {
+                    this.tilesetUploadSection.style.display = 'none';
+                    this.updateRenderButton();
+                    return;
+                }
+
+                this.tilesetUploadSection.style.display = 'block';
+                this.requiredTilesets.forEach(tileset => {
+                    const inputId = `tileset-input-${tileset.name}`;
+                    const html = `
+                        <div class="tileset-input-group">
+                            <label for="${inputId}">为 "${tileset.name}" (${tileset.image}) 选择文件:</label>
+                            <input type="file" id="${inputId}" data-image-name="${tileset.image}" accept="image/png, image/jpeg">
+                            <span class="file-info"></span>
+                        </div>
+                    `;
+                    this.tilesetInputsContainer.insertAdjacentHTML('beforeend', html);
+                });
+
+                this.tilesetInputsContainer.querySelectorAll('input[type="file"]').forEach(input => {
+                    input.addEventListener('change', () => this.checkAllTilesetsUploaded());
+                });
+            }
+
+            checkAllTilesetsUploaded() {
+                const allFilesChosen = Array.from(this.tilesetInputsContainer.querySelectorAll('input[type="file"]'))
+                    .every(input => input.files.length > 0);
+                
+                this.uploadTilesetBtn.disabled = !allFilesChosen;
+
+                if(allFilesChosen) {
+                    this.showStatus('所有必需的素材都已选择，可以确认上传。', 'info');
+                }
+            }
+
+            async handleTilesetUpload() {
+                const filesToLoad = [];
+                const inputs = this.tilesetInputsContainer.querySelectorAll('input[type="file"]');
+
+                for (const input of inputs) {
+                    const file = input.files[0];
+                    if (file) {
+                        // We might need to rename the file to what the map expects.
+                        const expectedImageName = input.dataset.imageName;
+                        const renamedFile = new File([file], expectedImageName, { type: file.type });
+                        filesToLoad.push(renamedFile);
+                    }
+                }
+
+                if (filesToLoad.length !== this.requiredTilesets.length) {
+                    this.showStatus('请为所有必需的素材选择文件。', 'error');
+                    return;
+                }
+
+                try {
+                    this.showStatus('正在上传素材文件...', 'warning');
+                    await this.fileManager.loadTilesetFiles(filesToLoad);
+                    this.showStatus('素材文件上传成功!', 'success');
+                    this.updateRenderButton();
+                } catch (error) {
+                    this.showStatus(`素材上传失败: ${error.message}`, 'error');
+                }
+            }
+            
+            handleRenderMap() {
+                if (window.gameInstance) {
+                    window.gameInstance.destroy(true);
+                }
+                
+                try {
+                    this.showStatus('正在渲染地图...', 'warning');
+                    window.gameInstance = this.createGame();
+                    this.showStatus('地图渲染成功!', 'success');
+                } catch (error) {
+                    this.showStatus(`地图渲染失败: ${error.message}`, 'error');
+                }
+            }
+            
+            handleReset() {
+                if (window.gameInstance) {
+                    window.gameInstance.destroy(true);
+                    window.gameInstance = null;
+                }
+                
+                this.fileManager.getTilesetFiles().forEach(tilesetData => {
+                    if (tilesetData.dataUrl.startsWith('blob:')) {
+                        URL.revokeObjectURL(tilesetData.dataUrl);
+                    }
+                });
+                this.fileManager.reset();
+                
+                this.mapFileInput.value = '';
+                this.tilesetFileInput.value = '';
+                this.uploadMapBtn.disabled = true;
+                this.uploadTilesetBtn.disabled = true;
+                this.renderMapBtn.disabled = true;
+                
+                this.mapFileInfo.textContent = '请选择 .tmj 或 .json 地图文件';
+                this.mapFileInfo.className = 'file-info';
+                this.tilesetFileInfo.textContent = '请选择图片素材文件（支持多选）';
+                this.tilesetFileInfo.className = 'file-info';
+                
+                this.layerPanel.style.display = 'none';
+                this.statusInfo.innerHTML = '';
+                
+                this.showStatus('已重置所有内容', 'success');
+            }
+            
+            updateRenderButton() {
+                const hasMap = this.fileManager.getMapData() !== null;
+                const hasTilesets = this.fileManager.getTilesetFiles().size > 0;
+                this.renderMapBtn.disabled = !(hasMap && hasTilesets);
+            }
+            
+            showStatus(message, type = '') {
+                const timestamp = new Date().toLocaleTimeString();
+                const statusLine = `<div class="${type}">[${timestamp}] ${message}</div>`;
+                this.statusInfo.innerHTML += statusLine;
+                this.statusInfo.scrollTop = this.statusInfo.scrollHeight;
+            }
+            
+            createLayerControls(mapLoader) {
+                this.layerControls.innerHTML = '';
+                const toggleKeys = mapLoader.getLayerToggleKeys();
+                
+                mapLoader.layers.forEach((layerData, layerName) => {
+                    const controlDiv = document.createElement('div');
+                    controlDiv.className = 'layer-control';
+                    
+                    const checkbox = document.createElement('input');
+                    checkbox.type = 'checkbox';
+                    checkbox.checked = layerData.layer.visible;
+                    checkbox.addEventListener('change', () => {
+                        layerData.layer.visible = checkbox.checked;
+                        this.showStatus(`图层 '${layerName}' ${checkbox.checked ? '显示' : '隐藏'}`, 'success');
+                    });
+                    
+                    const label = document.createElement('label');
+                    label.textContent = layerName;
+                    
+                    const keySpan = document.createElement('span');
+                    keySpan.className = 'layer-key';
+                    keySpan.textContent = toggleKeys.get(layerName) || 'N/A';
+                    
+                    controlDiv.appendChild(checkbox);
+                    controlDiv.appendChild(label);
+                    controlDiv.appendChild(keySpan);
+                    
+                    this.layerControls.appendChild(controlDiv);
+                });
+                
+                this.layerPanel.style.display = 'block';
+            }
+            
+            createGame() {
+                const mapData = this.fileManager.getMapData();
+                const tilesetFiles = this.fileManager.getTilesetFiles();
+                
+                if (!mapData || tilesetFiles.size === 0) {
+                    throw new Error('缺少地图文件或素材文件');
+                }
+                
+                // 创建动态配置
+                const mapConfig = this.generateMapConfig(mapData, tilesetFiles);
+                
+                // 创建Phaser游戏实例
+                const config = {
+                    type: Phaser.AUTO,
+                    width: 1024,
+                    height: 768,
+                    parent: 'game-container',
+                    backgroundColor: '#2c3e50',
+                    physics: {
+                        default: 'arcade',
+                        arcade: {
+                            gravity: { y: 0 },
+                            debug: false
+                        }
+                    },
+                    scene: {
+                        preload: function() {
+                            // 动态加载素材
+                            tilesetFiles.forEach((tilesetData, fileName) => {
+                                const key = fileName.split('.')[0];
+                                this.load.image(key, tilesetData.dataUrl);
+                            });
+                            
+                            // 创建临时地图数据
+                            this.cache.tilemap.add('dynamic-map', { format: 1, data: mapData });
+                        },
+                        create: function() {
+                            const scene = this;
+                            scene.mapLoader = new UniversalMapLoader(scene, mapConfig);
+                            scene.mapLoader
+                                .loadMap()
+                                .createPlayer()
+                                .setupCamera()
+                                .setupControls()
+                                .logMapInfo();
+                            
+                            // 创建图层控制面板
+                            window.uiManager.createLayerControls(scene.mapLoader);
+                        },
+                        update: function() {
+                            if (this.mapLoader) {
+                                this.mapLoader.updatePlayer();
+                            }
+                        }
+                    }
+                };
+                
+                return new Phaser.Game(config);
+            }
+            
+            generateMapConfig(mapData, tilesetFiles) {
+                // 分析地图数据生成配置
+                const tilesetConfigs = [];
+                const layerConfigs = [];
+                
+                // 处理瓦片集配置
+                if (mapData.tilesets) {
+                    mapData.tilesets.forEach(tileset => {
+                        const imageFileName = tileset.image ? tileset.image.split('/').pop() : null;
+                        if (imageFileName) {
+                            const matchingFile = Array.from(tilesetFiles.keys()).find(fileName => 
+                                fileName.includes(imageFileName.split('.')[0])
+                            );
+                            
+                            if (matchingFile) {
+                                tilesetConfigs.push({
+                                    name: tileset.name,
+                                    imageKey: matchingFile.split('.')[0]
+                                });
+                            }
+                        }
+                    });
+                }
+                
+                // 处理图层配置
+                if (mapData.layers) {
+                    mapData.layers.forEach(layer => {
+                        if (layer.type === 'tilelayer') {
+                            layerConfigs.push({
+                                name: layer.name,
+                                tilesetName: tilesetConfigs[0]?.name || 'default',
+                                visible: layer.visible !== false,
+                                alpha: layer.opacity || 1
+                            });
+                        }
+                    });
+                }
+                
+                // 查找可行走图层
+                let walkableLayerName = null;
+                let walkableTileIds = [];
+                
+                if (mapData.layers) {
+                    const walkLayer = mapData.layers.find(layer => 
+                        layer.name.toLowerCase().includes('walk') || 
+                        (layer.properties && layer.properties.some(prop => prop.name === 'walk'))
+                    );
+                    
+                    if (walkLayer) {
+                        walkableLayerName = walkLayer.name;
+                        // 分析图层数据找到非零瓦片ID
+                        const uniqueTiles = new Set();
+                        if (walkLayer.data) {
+                            walkLayer.data.forEach(tileId => {
+                                if (tileId > 0) uniqueTiles.add(tileId);
+                            });
+                        }
+                        walkableTileIds = Array.from(uniqueTiles);
+                    }
+                }
+                
+                return {
+                    mapKey: 'dynamic-map',
+                    tilesetConfigs,
+                    layerConfigs,
+                    walkableLayerName,
+                    walkableTileIds,
+                    playerConfig: {
+                        radius: 8,
+                        color: 0xff0000,
+                        speed: 3
+                    },
+                    cameraConfig: {
+                        followPlayer: true,
+                        zoom: 1.5,
+                        minZoom: 0.5,
+                        maxZoom: 3
+                    }
+                };
+            }
+        }
+        
+        // 通用地图加载器类
+        class UniversalMapLoader {
+            constructor(scene, config) {
+                this.scene = scene;
+                this.config = {
+                    mapKey: 'map',
+                    tilesetConfigs: [],
+                    layerConfigs: [],
+                    walkableLayerName: null,
+                    walkableTileIds: [],
+                    playerConfig: {
+                        radius: 8,
+                        color: 0xff0000,
+                        speed: 3
+                    },
+                    cameraConfig: {
+                        followPlayer: true,
+                        zoom: 1.5,
+                        minZoom: 0.5,
+                        maxZoom: 3
+                    },
+                    ...config
+                };
+                
+                this.map = null;
+                this.layers = new Map();
+                this.tilesets = new Map();
+                this.player = null;
+                this.layerToggleKeys = new Map();
+            }
+            
+            loadMap() {
+                // 创建tilemap（修正：使用make.tilemap创建）
+                this.map = this.scene.make.tilemap({ key: this.config.mapKey });
+                
+                // 添加所有瓦片集
+                this.config.tilesetConfigs.forEach(tilesetConfig => {
+                    const tileset = this.map.addTilesetImage(
+                        tilesetConfig.name, 
+                        tilesetConfig.imageKey
+                    );
+                    this.tilesets.set(tilesetConfig.name, tileset);
+                });
+                
+                // 创建所有图层
+                this.config.layerConfigs.forEach(layerConfig => {
+                    const tileset = this.tilesets.get(layerConfig.tilesetName);
+                    if (tileset) {
+                        const layer = this.map.createLayer(layerConfig.name, [tileset]);
+                        if (layer) {
+                            // 设置图层属性
+                            if (layerConfig.visible !== undefined) {
+                                layer.visible = layerConfig.visible;
+                            }
+                            if (layerConfig.alpha !== undefined) {
+                                layer.alpha = layerConfig.alpha;
+                            }
+                            
+                            this.layers.set(layerConfig.name, {
+                                layer: layer,
+                                config: layerConfig
+                            });
+                            
+                            console.log(`图层 '${layerConfig.name}' 创建成功`);
+                        } else {
+                            console.warn(`图层 '${layerConfig.name}' 创建失败`);
+                        }
+                    } else {
+                        console.warn(`瓦片集 '${layerConfig.tilesetName}' 未找到`);
+                    }
+                });
+                
+                return this;
+            }
+            
+            createPlayer() {
+                const playerConfig = this.config.playerConfig;
+                this.player = this.scene.add.circle(
+                    400, 300, 
+                    playerConfig.radius, 
+                    playerConfig.color
+                );
+                this.scene.physics.add.existing(this.player);
+                this.player.body.setCollideWorldBounds(true);
+                
+                // 找到可行走的起始位置
+                this.findWalkableStartPosition();
+                
+                return this;
+            }
+            
+            setupCamera() {
+                const cameraConfig = this.config.cameraConfig;
+                this.scene.cameras.main.setBounds(0, 0, this.map.widthInPixels, this.map.heightInPixels);
+                
+                if (cameraConfig.followPlayer && this.player) {
+                    this.scene.cameras.main.startFollow(this.player);
+                }
+                
+                this.scene.cameras.main.setZoom(cameraConfig.zoom);
+                
+                return this;
+            }
+            
+            setupControls() {
+                // 玩家移动控制
+                this.scene.cursors = this.scene.input.keyboard.createCursorKeys();
+                this.scene.wasd = this.scene.input.keyboard.addKeys('W,S,A,D');
+                
+                // 为每个图层设置切换键
+                let keyIndex = 0;
+                const toggleKeys = ['T', 'Y', 'U', 'I', 'O', 'P'];
+                
+                this.layers.forEach((layerData, layerName) => {
+                    if (keyIndex < toggleKeys.length) {
+                        const key = this.scene.input.keyboard.addKey(toggleKeys[keyIndex]);
+                        key.on('down', () => {
+                            layerData.layer.visible = !layerData.layer.visible;
+                            console.log(`图层 '${layerName}' 可见性:`, layerData.layer.visible ? '显示' : '隐藏');
+                        });
+                        this.layerToggleKeys.set(layerName, toggleKeys[keyIndex]);
+                        keyIndex++;
+                    }
+                });
+                
+                // 鼠标滚轮缩放
+                this.scene.input.on('wheel', (pointer, gameObjects, deltaX, deltaY, deltaZ) => {
+                    const camera = this.scene.cameras.main;
+                    const zoom = camera.zoom;
+                    const cameraConfig = this.config.cameraConfig;
+                    
+                    if (deltaY > 0) {
+                        camera.setZoom(Math.max(cameraConfig.minZoom, zoom - 0.1));
+                    } else {
+                        camera.setZoom(Math.min(cameraConfig.maxZoom, zoom + 0.1));
+                    }
+                });
+                
+                return this;
+            }
+            
+            findWalkableStartPosition() {
+                if (!this.config.walkableLayerName || this.config.walkableTileIds.length === 0) {
+                    console.warn('未配置可行走图层或瓦片ID');
+                    return;
+                }
+                
+                const walkableLayerData = this.layers.get(this.config.walkableLayerName);
+                if (!walkableLayerData) {
+                    console.warn(`可行走图层 '${this.config.walkableLayerName}' 未找到`);
+                    return;
+                }
+                
+                const walkableLayer = walkableLayerData.layer;
+                
+                for (let y = 0; y < this.map.height; y++) {
+                    for (let x = 0; x < this.map.width; x++) {
+                        const tile = walkableLayer.getTileAt(x, y);
+                        if (tile && this.config.walkableTileIds.includes(tile.index)) {
+                            this.player.x = x * this.map.tileWidth + this.map.tileWidth / 2;
+                            this.player.y = y * this.map.tileHeight + this.map.tileHeight / 2;
+                            console.log('玩家起始位置:', this.player.x, this.player.y);
+                            return;
+                        }
+                    }
+                }
+            }
+            
+            canMoveTo(x, y) {
+                if (!this.config.walkableLayerName || this.config.walkableTileIds.length === 0) {
+                    return true; // 如果没有配置碰撞检测，允许自由移动
+                }
+                
+                if (x < 0 || y < 0 || x >= this.map.widthInPixels || y >= this.map.heightInPixels) {
+                    return false;
+                }
+                
+                const tileX = Math.floor(x / this.map.tileWidth);
+                const tileY = Math.floor(y / this.map.tileHeight);
+                
+                const walkableLayerData = this.layers.get(this.config.walkableLayerName);
+                if (!walkableLayerData) return true;
+                
+                const tile = walkableLayerData.layer.getTileAt(tileX, tileY);
+                return tile && this.config.walkableTileIds.includes(tile.index);
+            }
+            
+            updatePlayer() {
+                if (!this.player) return;
+                
+                const speed = this.config.playerConfig.speed;
+                let newX = this.player.x;
+                let newY = this.player.y;
+                
+                if (this.scene.cursors.left.isDown || this.scene.wasd.A.isDown) {
+                    newX -= speed;
+                }
+                if (this.scene.cursors.right.isDown || this.scene.wasd.D.isDown) {
+                    newX += speed;
+                }
+                if (this.scene.cursors.up.isDown || this.scene.wasd.W.isDown) {
+                    newY -= speed;
+                }
+                if (this.scene.cursors.down.isDown || this.scene.wasd.S.isDown) {
+                    newY += speed;
+                }
+                
+                if (this.canMoveTo(newX, newY)) {
+                    this.player.x = newX;
+                    this.player.y = newY;
+                }
+            }
+            
+            getLayerToggleKeys() {
+                return this.layerToggleKeys;
+            }
+            
+            logMapInfo() {
+                console.log('=== 地图信息 ===');
+                console.log('地图尺寸:', this.map.width, 'x', this.map.height);
+                console.log('瓦片尺寸:', this.map.tileWidth, 'x', this.map.tileHeight);
+                console.log('像素尺寸:', this.map.widthInPixels, 'x', this.map.heightInPixels);
+                console.log('图层数量:', this.layers.size);
+                console.log('瓦片集数量:', this.tilesets.size);
+                
+                console.log('=== 图层切换键 ===');
+                this.layerToggleKeys.forEach((key, layerName) => {
+                    console.log(`${key} 键: 切换 '${layerName}' 图层`);
+                });
+            }
+        }
+
+        class GameScene extends Phaser.Scene {
+            constructor() {
+                super({ key: 'GameScene' });
+            }
+
+            preload() {
+                // 加载瓦片集图片
+                this.load.image('cave-tiles', 'cave.png');
+                
+                // 加载Tilemap JSON文件
+                this.load.tilemapTiledJSON('dungeon-map', 'dun.tmj');
+            }
+
+            create() {
+                // 设置世界边界（临时设置，会被地图加载器覆盖）
+                this.physics.world.setBounds(0, 0, 1600, 1600);
+                
+                // 配置通用地图加载器
+                const mapConfig = {
+                    mapKey: 'dungeon-map',
+                    tilesetConfigs: [
+                        {
+                            name: 'cave',
+                            imageKey: 'cave-tiles'
+                        }
+                    ],
+                    layerConfigs: [
+                        {
+                            name: 'layer',
+                            tilesetName: 'cave',
+                            visible: true
+                        },
+                        {
+                            name: 'walk',
+                            tilesetName: 'cave',
+                            visible: true,
+                            alpha: 0.7
+                        }
+                    ],
+                    walkableLayerName: 'walk',
+                    walkableTileIds: [85],
+                    playerConfig: {
+                        radius: 8,
+                        color: 0xff0000,
+                        speed: 3
+                    },
+                    cameraConfig: {
+                        followPlayer: true,
+                        zoom: 1.5,
+                        minZoom: 0.5,
+                        maxZoom: 3
+                    }
+                };
+                
+                // 创建并初始化地图加载器
+                this.mapLoader = new UniversalMapLoader(this, mapConfig);
+                this.mapLoader
+                    .loadMap()
+                    .createPlayer()
+                    .setupCamera()
+                    .setupControls()
+                    .logMapInfo();
+            }
+            
+            update() {
+                // 使用地图加载器的玩家更新方法
+                if (this.mapLoader) {
+                    this.mapLoader.updatePlayer();
+                }
+            }
+        }
+
+        // 应用初始化
+        window.addEventListener('DOMContentLoaded', () => {
+            // 创建文件管理器和UI管理器（仅初始化，不加载固定地图）
+            window.fileManager = new FileManager();
+            window.uiManager = new UIManager(window.fileManager);
+            
+            // 初始化状态信息
+            window.uiManager.showStatus('请先上传地图(.tmj/.json)与素材图片(.png/.jpg)，然后点击“渲染地图”。', 'success');
+            
+            console.log('通用地图渲染器（上传式加载器）已启动');
+        });
+    </script>
+</body>
+</html>

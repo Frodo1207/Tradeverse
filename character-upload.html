@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>人物精灵图上传测试</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+            text-align: center;
+            margin-bottom: 30px;
+        }
+        .upload-form {
+            margin-bottom: 30px;
+        }
+        .form-group {
+            margin-bottom: 20px;
+        }
+        label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: bold;
+            color: #555;
+        }
+        input[type="text"], input[type="file"] {
+            width: 100%;
+            padding: 10px;
+            border: 2px solid #ddd;
+            border-radius: 5px;
+            font-size: 16px;
+        }
+        input[type="file"] {
+            padding: 8px;
+        }
+        button {
+            background-color: #007bff;
+            color: white;
+            padding: 12px 30px;
+            border: none;
+            border-radius: 5px;
+            font-size: 16px;
+            cursor: pointer;
+            transition: background-color 0.3s;
+        }
+        button:hover {
+            background-color: #0056b3;
+        }
+        button:disabled {
+            background-color: #ccc;
+            cursor: not-allowed;
+        }
+        .preview {
+            margin-top: 20px;
+            text-align: center;
+        }
+        .preview img {
+            max-width: 200px;
+            border: 2px solid #ddd;
+            border-radius: 5px;
+        }
+        .result {
+            margin-top: 20px;
+            padding: 15px;
+            border-radius: 5px;
+        }
+        .success {
+            background-color: #d4edda;
+            border: 1px solid #c3e6cb;
+            color: #155724;
+        }
+        .error {
+            background-color: #f8d7da;
+            border: 1px solid #f5c6cb;
+            color: #721c24;
+        }
+        .character-list {
+            margin-top: 30px;
+        }
+        .character-item {
+            display: flex;
+            align-items: center;
+            padding: 15px;
+            margin-bottom: 10px;
+            background-color: #f8f9fa;
+            border-radius: 5px;
+            border: 1px solid #e9ecef;
+        }
+        .character-item img {
+            width: 64px;
+            height: 64px;
+            margin-right: 15px;
+            border: 1px solid #ddd;
+            border-radius: 3px;
+        }
+        .character-info {
+            flex-grow: 1;
+        }
+        .character-name {
+            font-weight: bold;
+            margin-bottom: 5px;
+        }
+        .character-details {
+            font-size: 12px;
+            color: #666;
+        }
+        .delete-btn {
+            background-color: #dc3545;
+            padding: 5px 10px;
+            font-size: 12px;
+        }
+        .delete-btn:hover {
+            background-color: #c82333;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>人物精灵图管理</h1>
+        
+        <div class="upload-form">
+            <h2>上传新的人物精灵图</h2>
+            <p>支持3x4网格的PNG精灵图，包含4个方向的行走和静止动画</p>
+            
+            <form id="uploadForm">
+                <div class="form-group">
+                    <label for="name">人物名称:</label>
+                    <input type="text" id="name" name="name" placeholder="输入人物名称（可选）">
+                </div>
+                
+                <div class="form-group">
+                    <label for="file">选择精灵图文件:</label>
+                    <input type="file" id="file" name="file" accept=".png" required>
+                </div>
+                
+                <div class="preview" id="preview" style="display: none;">
+                    <img id="previewImg" alt="预览图">
+                </div>
+                
+                <button type="submit" id="uploadBtn">上传精灵图</button>
+            </form>
+            
+            <div id="result"></div>
+        </div>
+        
+        <div class="character-list">
+            <h2>已上传的人物精灵图</h2>
+            <button onclick="loadCharacters()">刷新列表</button>
+            <div id="characterList"></div>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = 'http://localhost:9001';
+        
+        // 文件预览
+        document.getElementById('file').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    const preview = document.getElementById('preview');
+                    const img = document.getElementById('previewImg');
+                    img.src = e.target.result;
+                    preview.style.display = 'block';
+                };
+                reader.readAsDataURL(file);
+            }
+        });
+        
+        // 上传表单处理
+        document.getElementById('uploadForm').addEventListener('submit', async function(e) {
+            e.preventDefault();
+            
+            const formData = new FormData();
+            const fileInput = document.getElementById('file');
+            const nameInput = document.getElementById('name');
+            
+            if (!fileInput.files[0]) {
+                showResult('请选择一个文件', 'error');
+                return;
+            }
+            
+            formData.append('file', fileInput.files[0]);
+            formData.append('name', nameInput.value);
+            
+            const uploadBtn = document.getElementById('uploadBtn');
+            uploadBtn.disabled = true;
+            uploadBtn.textContent = '上传中...';
+            
+            try {
+                const response = await fetch(`${API_BASE}/api/admin/upload/character`, {
+                    method: 'POST',
+                    body: formData
+                });
+                
+                const result = await response.json();
+                
+                if (result.success) {
+                    showResult(`上传成功！人物ID: ${result.data.id}`, 'success');
+                    document.getElementById('uploadForm').reset();
+                    document.getElementById('preview').style.display = 'none';
+                    loadCharacters(); // 刷新列表
+                } else {
+                    showResult(`上传失败: ${result.message}`, 'error');
+                }
+            } catch (error) {
+                showResult(`上传失败: ${error.message}`, 'error');
+            } finally {
+                uploadBtn.disabled = false;
+                uploadBtn.textContent = '上传精灵图';
+            }
+        });
+        
+        // 显示结果
+        function showResult(message, type) {
+            const resultDiv = document.getElementById('result');
+            resultDiv.className = `result ${type}`;
+            resultDiv.textContent = message;
+        }
+        
+        // 加载人物列表
+        async function loadCharacters() {
+            try {
+                const response = await fetch(`${API_BASE}/api/admin/characters`);
+                const result = await response.json();
+                
+                const listDiv = document.getElementById('characterList');
+                
+                if (result.success && result.data.length > 0) {
+                    listDiv.innerHTML = result.data.map(char => `
+                        <div class="character-item">
+                            <img src="${API_BASE}/uploads/characters/${char.fileName}" alt="${char.name}">
+                            <div class="character-info">
+                                <div class="character-name">${char.name}</div>
+                                <div class="character-details">
+                                    ID: ${char.id}<br>
+                                    尺寸: ${char.width}x${char.height} (${char.frameWidth}x${char.frameHeight} 每帧)<br>
+                                    网格: ${char.rows}行 x ${char.cols}列<br>
+                                    动画数量: ${char.animations.length}<br>
+                                    创建时间: ${new Date(char.createdAt).toLocaleString()}
+                                </div>
+                            </div>
+                            <button class="delete-btn" onclick="deleteCharacter('${char.id}')">删除</button>
+                        </div>
+                    `).join('');
+                } else {
+                    listDiv.innerHTML = '<p>暂无人物精灵图</p>';
+                }
+            } catch (error) {
+                document.getElementById('characterList').innerHTML = `<p>加载失败: ${error.message}</p>`;
+            }
+        }
+        
+        // 删除人物
+        async function deleteCharacter(characterId) {
+            if (!confirm('确定要删除这个人物精灵图吗？')) {
+                return;
+            }
+            
+            try {
+                const response = await fetch(`${API_BASE}/api/admin/characters/${characterId}`, {
+                    method: 'DELETE'
+                });
+                
+                const result = await response.json();
+                
+                if (result.success) {
+                    showResult('删除成功', 'success');
+                    loadCharacters(); // 刷新列表
+                } else {
+                    showResult(`删除失败: ${result.message}`, 'error');
+                }
+            } catch (error) {
+                showResult(`删除失败: ${error.message}`, 'error');
+            }
+        }
+        
+        // 页面加载时获取人物列表
+        window.addEventListener('load', loadCharacters);
+    </script>
+</body>
+</html>
